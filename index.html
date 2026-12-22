@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Studio Tuner — Chromatic & Drop-Tuning</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* Custom studio theme tokens and utilities */
+    :root {
+      --bg-base: #09090b;
+      --bg-card: #121215;
+      --border-subtle: #27272a;
+      --in-tune: #10b981;
+      --close: #f59e0b;
+      --flat: #3b82f6;
+      --sharp: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-base);
+      color: #f4f4f5;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      min-height: 100dvh;
+    }
+
+    .font-mono-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Hide scrollbar for preset strip while keeping touch scroll */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Smooth needle rotation */
+    #tuner-needle {
+      transform-origin: 150px 150px;
+      transition: transform 0.08s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.15s ease;
+    }
+
+    /* Subtle pulse when in tune */
+    @keyframes tuneGlow {
+      0%, 100% { box-shadow: 0 0 24px rgba(16, 185, 129, 0.25), inset 0 0 12px rgba(16, 185, 129, 0.12); }
+      50% { box-shadow: 0 0 40px rgba(16, 185, 129, 0.45), inset 0 0 20px rgba(16, 185, 129, 0.2); }
+    }
+
+    .glow-in-tune {
+      animation: tuneGlow 1.6s ease-in-out infinite;
+      border-color: rgba(16, 185, 129, 0.65) !important;
+    }
+  </style>
+</head>
+<body class="flex flex-col items-center justify-between min-h-dvh p-3 sm:p-5 bg-zinc-950 text-zinc-100">
+
+  <!-- Main App Container -->
+  <div class="w-full max-w-md flex flex-col gap-3 sm:gap-4 my-auto">
+
+    <!-- Header & Calibration Bar -->
+    <header class="flex items-center justify-between px-1">
+      <div>
+        <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-zinc-600 transition-colors duration-200" id="mic-status-dot"></span>
+          TUNER
+        </h1>
+        <p class="text-[11px] uppercase tracking-widest text-zinc-500 font-semibold" id="status-subtitle">Ready</p>
+      </div>
+
+      <!-- A4 Calibration Controls -->
+      <div class="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+        <button id="cal-minus" aria-label="Decrease A4 calibration" class="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700 font-bold text-base transition">−</button>
+        <button id="cal-reset" title="Tap to reset to 440 Hz" class="px-2 h-8 rounded-lg flex flex-col items-center justify-center hover:bg-zinc-800 transition leading-none">
+          <span class="text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">A4</span>
+          <span id="cal-value" class="font-mono-num text-xs font-bold text-zinc-200">440Hz</span>
+        </button>
+        <button id="cal-plus" aria-label="Increase A4 calibration" class="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-300 hover:bg-zinc-800 active:bg-zinc-700 font-bold text-base transition">+</button>
+      </div>
+    </header>
+
+    <!-- Primary Tuner Display Card -->
+    <main id="tuner-card" class="relative bg-zinc-900/90 border border-zinc-800 rounded-3xl p-4 sm:p-6 flex flex-col items-center transition-all duration-200 shadow-2xl">
+
+      <!-- Tuning Status Pill -->
+      <div id="tune-badge" class="mb-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-widest bg-zinc-800 text-zinc-400 transition-colors duration-150">
+        Tap Start Mic
+      </div>
+
+      <!-- SVG Arc Gauge & Needle -->
+      <div class="relative w-full max-w-[300px] aspect-[2/1.18] flex items-center justify-center">
+        <svg viewBox="0 0 300 175" class="w-full h-full overflow-visible">
+          <!-- Background Track Arc -->
+          <path d="M 30 150 A 120 120 0 0 1 270 150" fill="none" stroke="#27272a" stroke-width="10" stroke-linecap="round" />
+
+          <!-- Flat / Sharp / In-Tune Highlight Zones -->
+          <path d="M 139.5 30.4 A 120 120 0 0 1 160.5 30.4" fill="none" stroke="#10b981" stroke-width="10" stroke-linecap="round" opacity="0.45" />
+
+          <!-- Tick Marks (-50 to +50 cents) -->
+          <g id="gauge-ticks" stroke="#52525b" stroke-linecap="round"></g>
+
+          <!-- Center Target Diamond -->
+          <polygon points="150,14 145,23 155,23" fill="#10b981" opacity="0.9" />
+
+          <!-- Labels -->
+          <text x="20" y="168" fill="#60a5fa" font-size="11" font-weight="700" font-family="Inter, sans-serif">♭</text>
+          <text x="272" y="168" fill="#f87171" font-size="11" font-weight="700" font-family="Inter, sans-serif">♯</text>
+          <text x="150" y="11" text-anchor="middle" fill="#71717a" font-size="9" font-weight="700" font-family="JetBrains Mono, monospace">0</text>
+
+          <!-- Needle -->
+          <g id="tuner-needle">
+            <line x1="150" y1="150" x2="150" y2="38" stroke="#71717a" stroke-width="4" stroke-linecap="round" />
+            <circle cx="150" cy="150" r="8" fill="#27272a" stroke="#71717a" stroke-width="3" />
+          </g>
+        </svg>
+
+        <!-- Note & Octave Overlay positioned neatly below arc center -->
+        <div class="absolute bottom-0 left-1/2 -translate-x-1/2 flex items-baseline justify-center gap-0.5 pointer-events-none">
+          <span id="note-name" class="text-6xl sm:text-7xl font-extrabold tracking-tighter text-zinc-200 leading-none transition-colors duration-150">--</span>
+          <span id="note-octave" class="text-2xl sm:text-3xl font-bold text-zinc-500 font-mono-num leading-none"></span>
+        </div>
+      </div>
+
+      <!-- Frequency & Cents Readout -->
+      <div class="w-full grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-zinc-800/80 text-center">
+        <div class="flex flex-col">
+          <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Detected</span>
+          <span id="freq-display" class="font-mono-num text-sm sm:text-base font-bold text-zinc-200">0.0 Hz</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Offset</span>
+          <span id="cents-display" class="font-mono-num text-sm sm:text-base font-bold text-zinc-400">0¢</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Target</span>
+          <span id="target-display" class="font-mono-num text-sm sm:text-base font-bold text-zinc-300">Auto</span>
+        </div>
+      </div>
+
+      <!-- Input Signal Level Bar -->
+      <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-4" title="Microphone input level">
+        <div id="signal-bar" class="h-full w-0 bg-emerald-500 rounded-full transition-all duration-75"></div>
+      </div>
+    </main>
+
+    <!-- Error / Permission Message Box (No alert() used) -->
+    <div id="error-box" class="hidden bg-red-950/70 border border-red-800/80 text-red-200 text-xs sm:text-sm rounded-2xl px-4 py-3 flex items-start gap-2.5">
+      <svg class="w-5 h-5 text-red-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+      <div class="flex-1">
+        <p id="error-text" class="font-medium"></p>
+      </div>
+      <button id="error-close" class="text-red-400 hover:text-red-200 font-bold text-base leading-none px-1">×</button>
+    </div>
+
+    <!-- Tuning Preset Selector & Reference Strings -->
+    <section class="bg-zinc-900/90 border border-zinc-800 rounded-3xl p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <label for="preset-select" class="text-xs uppercase tracking-widest text-zinc-400 font-bold">Tuning Preset</label>
+        <button id="tone-mode-btn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition">
+          🔊 Tap = Tone
+        </button>
+      </div>
+
+      <select id="preset-select" class="w-full bg-zinc-950 border border-zinc-700 text-zinc-100 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition">
+        <option value="chromatic">Chromatic (Auto-detect any note)</option>
+        <option value="standard" selected>Standard (E A D G B E)</option>
+        <option value="dropD">Drop D (D A D G B E)</option>
+        <option value="eb">Eb / Half-Step Down (Eb Ab Db Gb Bb Eb)</option>
+        <option value="dStandard">D Standard (D G C F A D)</option>
+        <option value="dropC">Drop C (C G C F A D)</option>
+        <option value="openG">Open G (D G D G B D)</option>
+      </select>
+
+      <!-- Interactive String Buttons -->
+      <div id="strings-container" class="grid grid-cols-6 gap-2 pt-1">
+        <!-- Populated dynamically by JS -->
+      </div>
+
+      <div class="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
+        <span id="string-hint">Tap a string to lock target & hear reference tone.</span>
+        <button id="clear-lock-btn" class="hidden text-emerald-400 hover:text-emerald-300 font-semibold">Auto</button>
+      </div>
+    </section>
+
+    <!-- Primary Start / Stop Mic Button -->
+    <button id="mic-toggle-btn" class="w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 font-extrabold text-base tracking-wide uppercase shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2.5">
+      <svg id="mic-icon" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" />
+      </svg>
+      <span id="mic-btn-label">Start Microphone</span>
+    </button>
+
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ==========================================
+      // CONSTANTS & TUNING PRESETS
+      // ==========================================
+      const NOTE_STRINGS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+      // MIDI note numbers for each string (low to high)
+      const PRESETS = {
+        chromatic: {
+          name: 'Chromatic',
+          strings: []
+        },
+        standard: {
+          name: 'Standard',
+          strings: [
+            { label: 'E', octave: 2, midi: 40 },
+            { label: 'A', octave: 2, midi: 45 },
+            { label: 'D', octave: 3, midi: 50 },
+            { label: 'G', octave: 3, midi: 55 },
+            { label: 'B', octave: 3, midi: 59 },
+            { label: 'E', octave: 4, midi: 64 }
+          ]
+        },
+        dropD: {
+          name: 'Drop D',
+          strings: [
+            { label: 'D', octave: 2, midi: 38 },
+            { label: 'A', octave: 2, midi: 45 },
+            { label: 'D', octave: 3, midi: 50 },
+            { label: 'G', octave: 3, midi: 55 },
+            { label: 'B', octave: 3, midi: 59 },
+            { label: 'E', octave: 4, midi: 64 }
+          ]
+        },
+        eb: {
+          name: 'Eb / Half-Step Down',
+          strings: [
+            { label: 'Eb', octave: 2, midi: 39 },
+            { label: 'Ab', octave: 2, midi: 44 },
+            { label: 'Db', octave: 3, midi: 49 },
+            { label: 'Gb', octave: 3, midi: 54 },
+            { label: 'Bb', octave: 3, midi: 58 },
+            { label: 'Eb', octave: 4, midi: 63 }
+          ]
+        },
+        dStandard: {
+          name: 'D Standard',
+          strings: [
+            { label: 'D', octave: 2, midi: 38 },
+            { label: 'G', octave: 2, midi: 43 },
+            { label: 'C', octave: 3, midi: 48 },
+            { label: 'F', octave: 3, midi: 53 },
+            { label: 'A', octave: 3, midi: 57 },
+            { label: 'D', octave: 4, midi: 62 }
+          ]
+        },
+        dropC: {
+          name: 'Drop C',
+          strings: [
+            { label: 'C', octave: 2, midi: 36 },
+            { label: 'G', octave: 2, midi: 43 },
+            { label: 'C', octave: 3, midi: 48 },
+            { label: 'F', octave: 3, midi: 53 },
+            { label: 'A', octave: 3, midi: 57 },
+            { label: 'D', octave: 4, midi: 62 }
+          ]
+        },
+        openG: {
+          name: 'Open G',
+          strings: [
+            { label: 'D', octave: 2, midi: 38 },
+            { label: 'G', octave: 2, midi: 43 },
+            { label: 'D', octave: 3, midi: 50 },
+            { label: 'G', octave: 3, midi: 55 },
+            { label: 'B', octave: 3, midi: 59 },
+            { label: 'D', octave: 4, midi: 62 }
+          ]
+        }
+      };
+
+      // ==========================================
+      // STATE
+      // ==========================================
+      let a4Freq = 440;
+      let isListening = false;
+      let audioContext = null;
+      let analyser = null;
+      let mediaStream = null;
+      let mediaSource = null;
+      let rafId = null;
+      let timeDomainBuffer = null;
+
+      let currentPresetKey = 'standard';
+      let lockedStringIndex = null; // null = auto-detect closest string in preset (or chromatic)
+      let playToneOnTap = true;
+      let activeToneAudioCtx = null;
+
+      // Smoothing state
+      let smoothedCents = 0;
+      let lastDetectedFreq = 0;
+      let silenceFrames = 0;
+      const SILENCE_RESET_FRAMES = 35;
+
+      // ==========================================
+      // DOM ELEMENTS
+      // ==========================================
+      const els = {
+        micToggleBtn: document.getElementById('mic-toggle-btn'),
+        micBtnLabel: document.getElementById('mic-btn-label'),
+        micStatusDot: document.getElementById('mic-status-dot'),
+        statusSubtitle: document.getElementById('status-subtitle'),
+        tunerCard: document.getElementById('tuner-card'),
+        tuneBadge: document.getElementById('tune-badge'),
+        needle: document.getElementById('tuner-needle'),
+        gaugeTicks: document.getElementById('gauge-ticks'),
+        noteName: document.getElementById('note-name'),
+        noteOctave: document.getElementById('note-octave'),
+        freqDisplay: document.getElementById('freq-display'),
+        centsDisplay: document.getElementById('cents-display'),
+        targetDisplay: document.getElementById('target-display'),
+        signalBar: document.getElementById('signal-bar'),
+        presetSelect: document.getElementById('preset-select'),
+        stringsContainer: document.getElementById('strings-container'),
+        stringHint: document.getElementById('string-hint'),
+        clearLockBtn: document.getElementById('clear-lock-btn'),
+        toneModeBtn: document.getElementById('tone-mode-btn'),
+        calMinus: document.getElementById('cal-minus'),
+        calPlus: document.getElementById('cal-plus'),
+        calReset: document.getElementById('cal-reset'),
+        calValue: document.getElementById('cal-value'),
+        errorBox: document.getElementById('error-box'),
+        errorText: document.getElementById('error-text'),
+        errorClose: document.getElementById('error-close')
+      };
+
+      // ==========================================
+      // INITIALIZE SVG GAUGE TICKS
+      // ==========================================
+      function buildGaugeTicks() {
+        const cx = 150;
+        const cy = 150;
+        const outerR = 120;
+        let svgMarkup = '';
+
+        // -50 to +50 cents mapped to -70deg to +70deg
+        for (let cents = -50; cents <= 50; cents += 5) {
+          const angleDeg = (cents / 50) * 70;
+          const angleRad = (angleDeg - 90) * (Math.PI / 180);
+          const isMajor = cents % 25 === 0;
+          const isMid = cents % 10 === 0;
+          const innerR = isMajor ? 100 : isMid ? 108 : 112;
+          const strokeWidth = isMajor ? 2.5 : isMid ? 1.75 : 1.2;
+          const color = cents === 0 ? '#10b981' : Math.abs(cents) <= 5 ? '#34d399' : '#52525b';
+
+          const x1 = cx + outerR * Math.cos(angleRad);
+          const y1 = cy + outerR * Math.sin(angleRad);
+          const x2 = cx + innerR * Math.cos(angleRad);
+          const y2 = cy + innerR * Math.sin(angleRad);
+
+          svgMarkup += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${strokeWidth}" />`;
+        }
+        els.gaugeTicks.innerHTML = svgMarkup;
+      }
+
+      // ==========================================
+      // MATH HELPERS
+      // ==========================================
+      function midiToFreq(midi) {
+        return a4Freq * Math.pow(2, (midi - 69) / 12);
+      }
+
+      function freqToMidi(freq) {
+        return 69 + 12 * Math.log2(freq / a4Freq);
+      }
+
+      function getCentsOff(freq, targetFreq) {
+        return 1200 * Math.log2(freq / targetFreq);
+      }
+
+      // ==========================================
+      // AUTOCORRELATION PITCH DETECTION
+      // Uses RMS silence gate + parabolic interpolation
+      // ==========================================
+      function detectPitch(buffer, sampleRate) {
+        const size = buffer.length;
+
+        // 1. Compute RMS energy for silence gate
+        let rms = 0;
+        for (let i = 0; i < size; i++) {
+          const val = buffer[i];
+          rms += val * val;
+        }
+        rms = Math.sqrt(rms / size);
+
+        // Update signal bar smoothly
+        const levelPct = Math.min(100, Math.round(rms * 350));
+        els.signalBar.style.width = `${levelPct}%`;
+
+        // Silence threshold
+        if (rms < 0.012) {
+          return -1;
+        }
+
+        // 2. Trim buffer edges where amplitude crosses near zero for cleaner correlation
+        let r1 = 0;
+        let r2 = size - 1;
+        const threshold = 0.2;
+        for (let i = 0; i < size / 2; i++) {
+          if (Math.abs(buffer[i]) < threshold) {
+            r1 = i;
+            break;
+          }
+        }
+        for (let i = 1; i < size / 2; i++) {
+          if (Math.abs(buffer[size - i]) < threshold) {
+            r2 = size - i;
+            break;
+          }
+        }
+
+        const trimmed = buffer.slice(r1, r2);
+        const trimmedSize = trimmed.length;
+        if (trimmedSize < 64) return -1;
+
+        // 3. Autocorrelation
+        const c = new Float32Array(trimmedSize);
+        for (let i = 0; i < trimmedSize; i++) {
+          let sum = 0;
+          for (let j = 0; j < trimmedSize - i; j++) {
+            sum += trimmed[j] * trimmed[j + i];
+          }
+          c[i] = sum;
+        }
+
+        // 4. Find first dip after zero lag
+        let d = 0;
+        while (d < trimmedSize - 1 && c[d] > c[d + 1]) {
+          d++;
+        }
+
+        // 5. Find highest peak after the first dip
+        let maxVal = -1;
+        let maxPos = -1;
+        for (let i = d; i < trimmedSize; i++) {
+          if (c[i] > maxVal) {
+            maxVal = c[i];
+            maxPos = i;
+          }
+        }
+
+        if (maxPos <= 0 || maxPos >= trimmedSize - 1) return -1;
+
+        // 6. Parabolic interpolation around peak for sub-sample accuracy
+        const x1 = c[maxPos - 1];
+        const x2 = c[maxPos];
+        const x3 = c[maxPos + 1];
+        const a = (x1 + x3 - 2 * x2) / 2;
+        const b = (x3 - x1) / 2;
+        let T0 = maxPos;
+        if (a !== 0) {
+          T0 = maxPos - b / (2 * a);
+        }
+
+        const freq = sampleRate / T0;
+
+        // Reject unreasonable frequencies for guitar/bass/chromatic instruments
+        if (freq < 55 || freq > 1400) return -1;
+
+        return freq;
+      }
+
+      // ==========================================
+      // REFERENCE TONE GENERATOR (WEB AUDIO API)
+      // Gentle plucked guitar-like envelope
+      // ==========================================
+      function playReferenceTone(freq) {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!activeToneAudioCtx) {
+            activeToneAudioCtx = new AudioCtx();
+          }
+          if (activeToneAudioCtx.state === 'suspended') {
+            activeToneAudioCtx.resume();
+          }
+
+          const now = activeToneAudioCtx.currentTime;
+
+          // Blend a fundamental triangle wave and a soft sine harmonic
+          const osc1 = activeToneAudioCtx.createOscillator();
+          const osc2 = activeToneAudioCtx.createOscillator();
+          const filter = activeToneAudioCtx.createBiquadFilter();
+          const gainNode = activeToneAudioCtx.createGain();
+
+          osc1.type = 'triangle';
+          osc1.frequency.setValueAtTime(freq, now);
+
+          osc2.type = 'sine';
+          osc2.frequency.setValueAtTime(freq * 2, now);
+
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(Math.min(freq * 5, 3200), now);
+          filter.frequency.exponentialRampToValueAtTime(Math.max(freq * 1.5, 400), now + 1.8);
+
+          const osc2Gain = activeToneAudioCtx.createGain();
+          osc2Gain.gain.setValueAtTime(0.18, now);
+
+          osc1.connect(filter);
+          osc2.connect(osc2Gain);
+          osc2Gain.connect(filter);
+          filter.connect(gainNode);
+          gainNode.connect(activeToneAudioCtx.destination);
+
+          // Plucked envelope
+          gainNode.gain.setValueAtTime(0.0001, now);
+          gainNode.gain.linearRampToValueAtTime(0.32, now + 0.015);
+          gainNode.gain.exponentialRampToValueAtTime(0.0008, now + 2.2);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + 2.25);
+          osc2.stop(now + 2.25);
+        } catch (err) {
+          showError('Could not play reference tone on this device.');
+        }
+      }
+
+      // ==========================================
+      // UI UPDATES & RENDER LOOP
+      // ==========================================
+      function showError(msg) {
+        els.errorText.textContent = msg;
+        els.errorBox.classList.remove('hidden');
+      }
+
+      function hideError() {
+        els.errorBox.classList.add('hidden');
+      }
+
+      function updateNeedleAndColor(cents, active) {
+        const clamped = Math.max(-50, Math.min(50, cents));
+        // Smooth interpolation
+        smoothedCents += (clamped - smoothedCents) * 0.35;
+        const angle = active ? (smoothedCents / 50) * 70 : 0;
+
+        els.needle.style.transform = `rotate(${angle.toFixed(2)}deg)`;
+
+        const lineEl = els.needle.querySelector('line');
+        const circleEl = els.needle.querySelector('circle');
+
+        if (!active) {
+          lineEl.setAttribute('stroke', '#52525b');
+          circleEl.setAttribute('stroke', '#52525b');
+          els.noteName.className = 'text-6xl sm:text-7xl font-extrabold tracking-tighter text-zinc-400 leading-none transition-colors duration-150';
+          els.centsDisplay.className = 'font-mono-num text-sm sm:text-base font-bold text-zinc-500';
+          els.tuneBadge.textContent = isListening ? 'Listening...' : 'Tap Start Mic';
+          els.tuneBadge.className = 'mb-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-widest bg-zinc-800 text-zinc-400 transition-colors duration-150';
+          els.tunerCard.classList.remove('glow-in-tune');
+          return;
+        }
+
+        const absCents = Math.abs(cents);
+        let colorHex = '#ef4444'; // sharp red
+        let badgeText = 'Sharp ♯';
+        let badgeClass = 'bg-red-500/20 text-red-400 border border-red-500/30';
+        let textClass = 'text-red-400';
+
+        if (absCents <= 5) {
+          colorHex = '#10b981';
+          badgeText = 'In Tune';
+          badgeClass = 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
+          textClass = 'text-emerald-400';
+          els.tunerCard.classList.add('glow-in-tune');
+        } else {
+          els.tunerCard.classList.remove('glow-in-tune');
+          if (absCents <= 15) {
+            colorHex = '#f59e0b';
+            badgeText = cents < 0 ? 'Slightly Flat ♭' : 'Slightly Sharp ♯';
+            badgeClass = 'bg-amber-500/20 text-amber-400 border border-amber-500/30';
+            textClass = 'text-amber-400';
+          } else if (cents < 0) {
+            colorHex = '#3b82f6';
+            badgeText = 'Flat ♭';
+            badgeClass = 'bg-blue-500/20 text-blue-400 border border-blue-500/30';
+            textClass = 'text-blue-400';
+          }
+        }
+
+        lineEl.setAttribute('stroke', colorHex);
+        circleEl.setAttribute('stroke', colorHex);
+        els.noteName.className = `text-6xl sm:text-7xl font-extrabold tracking-tighter leading-none transition-colors duration-150 ${textClass}`;
+        els.centsDisplay.className = `font-mono-num text-sm sm:text-base font-bold ${textClass}`;
+        els.tuneBadge.textContent = badgeText;
+        els.tuneBadge.className = `mb-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-widest transition-colors duration-150 ${badgeClass}`;
+      }
+
+      function processAudioFrame() {
+        if (!isListening || !analyser) return;
+
+        analyser.getFloatTimeDomainData(timeDomainBuffer);
+        const freq = detectPitch(timeDomainBuffer, audioContext.sampleRate);
+
+        if (freq > 0) {
+          silenceFrames = 0;
+          lastDetectedFreq = freq;
+
+          let targetLabel = '';
+          let targetOctave = '';
+          let targetFreq = 0;
+
+          const preset = PRESETS[currentPresetKey];
+
+          if (currentPresetKey !== 'chromatic' && lockedStringIndex !== null && preset.strings[lockedStringIndex]) {
+            // Locked to a specific string button
+            const s = preset.strings[lockedStringIndex];
+            targetLabel = s.label;
+            targetOctave = s.octave;
+            targetFreq = midiToFreq(s.midi);
+            els.targetDisplay.textContent = `${s.label}${s.octave} (${targetFreq.toFixed(1)})`;
+          } else if (currentPresetKey !== 'chromatic' && preset.strings.length > 0) {
+            // Auto-snap to closest string in the selected tuning preset
+            let closest = preset.strings[0];
+            let minDiff = Math.abs(getCentsOff(freq, midiToFreq(closest.midi)));
+            for (let i = 1; i < preset.strings.length; i++) {
+              const candidate = preset.strings[i];
+              const diff = Math.abs(getCentsOff(freq, midiToFreq(candidate.midi)));
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = candidate;
+              }
+            }
+            targetLabel = closest.label;
+            targetOctave = closest.octave;
+            targetFreq = midiToFreq(closest.midi);
+            els.targetDisplay.textContent = `${closest.label}${closest.octave}`;
+          } else {
+            // Pure Chromatic auto-detect
+            const midiFloat = freqToMidi(freq);
+            const midiRounded = Math.round(midiFloat);
+            const noteIdx = ((midiRounded % 12) + 12) % 12;
+            targetLabel = NOTE_STRINGS[noteIdx];
+            targetOctave = Math.floor(midiRounded / 12) - 1;
+            targetFreq = midiToFreq(midiRounded);
+            els.targetDisplay.textContent = `${targetLabel}${targetOctave}`;
+          }
+
+          const cents = getCentsOff(freq, targetFreq);
+          const roundedCents = Math.round(cents);
+
+          els.noteName.textContent = targetLabel;
+          els.noteOctave.textContent = targetOctave;
+          els.freqDisplay.textContent = `${freq.toFixed(1)} Hz`;
+          els.centsDisplay.textContent = `${roundedCents > 0 ? '+' : ''}${roundedCents}¢`;
+
+          updateNeedleAndColor(cents, true);
+        } else {
+          silenceFrames++;
+          if (silenceFrames > SILENCE_RESET_FRAMES) {
+            updateNeedleAndColor(0, false);
+            if (lockedStringIndex === null) {
+              els.noteName.textContent = '--';
+              els.noteOctave.textContent = '';
+              els.freqDisplay.textContent = '0.0 Hz';
+              els.centsDisplay.textContent = '0¢';
+              els.targetDisplay.textContent = currentPresetKey === 'chromatic' ? 'Auto' : 'Auto';
+            }
+          }
+        }
+
+        rafId = requestAnimationFrame(processAudioFrame);
+      }
+
+      // ==========================================
+      // MICROPHONE START / STOP
+      // ==========================================
+      async function startMic() {
+        hideError();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showError('Microphone access is not supported in this browser. Try opening over HTTPS on Chrome, Safari, or Firefox.');
+          return;
+        }
+
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          audioContext = new AudioCtx();
+          if (audioContext.state === 'suspended') {
+            await audioContext.resume();
+          }
+
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            }
+          });
+
+          mediaSource = audioContext.createMediaStreamSource(mediaStream);
+          analyser = audioContext.createAnalyser();
+          analyser.fftSize = 2048;
+          timeDomainBuffer = new Float32Array(analyser.fftSize);
+
+          mediaSource.connect(analyser);
+
+          isListening = true;
+          silenceFrames = 0;
+
+          els.micBtnLabel.textContent = 'Stop Microphone';
+          els.micToggleBtn.className = 'w-full py-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-[0.98] text-zinc-100 border border-zinc-700 font-extrabold text-base tracking-wide uppercase transition flex items-center justify-center gap-2.5';
+          els.micStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]';
+          els.statusSubtitle.textContent = 'Mic Active';
+          updateNeedleAndColor(0, false);
+
+          rafId = requestAnimationFrame(processAudioFrame);
+        } catch (err) {
+          let msg = 'Unable to access microphone. Please check your browser permissions.';
+          if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+            msg = 'Microphone permission was denied. Allow microphone access in your browser settings and tap Start again.';
+          } else if (err && err.name === 'NotFoundError') {
+            msg = 'No microphone detected on this device.';
+          }
+          showError(msg);
+          stopMic();
+        }
+      }
+
+      function stopMic() {
+        isListening = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (mediaSource) {
+          try { mediaSource.disconnect(); } catch (_) {}
+          mediaSource = null;
+        }
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(track => track.stop());
+          mediaStream = null;
+        }
+        if (audioContext) {
+          try { audioContext.close(); } catch (_) {}
+          audioContext = null;
+        }
+        analyser = null;
+        els.signalBar.style.width = '0%';
+
+        els.micBtnLabel.textContent = 'Start Microphone';
+        els.micToggleBtn.className = 'w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 font-extrabold text-base tracking-wide uppercase shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2.5';
+        els.micStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-600 transition-colors duration-200';
+        els.statusSubtitle.textContent = 'Ready';
+        updateNeedleAndColor(0, false);
+      }
+
+      // ==========================================
+      // RENDER TUNING STRING BUTTONS
+      // ==========================================
+      function renderStrings() {
+        const preset = PRESETS[currentPresetKey];
+        els.stringsContainer.innerHTML = '';
+
+        if (currentPresetKey === 'chromatic') {
+          els.stringsContainer.className = 'hidden';
+          els.stringHint.textContent = 'Auto-detecting all 12 chromatic notes.';
+          els.clearLockBtn.classList.add('hidden');
+          els.targetDisplay.textContent = 'Auto';
+          return;
+        }
+
+        els.stringsContainer.className = 'grid grid-cols-6 gap-1.5 sm:gap-2 pt-1';
+        els.stringHint.textContent = lockedStringIndex === null
+          ? 'Tap a string to lock target & hear reference tone.'
+          : `Locked to string ${6 - lockedStringIndex} (${preset.strings[lockedStringIndex].label}${preset.strings[lockedStringIndex].octave}).`;
+
+        els.clearLockBtn.classList.toggle('hidden', lockedStringIndex === null);
+
+        preset.strings.forEach((s, idx) => {
+          const btn = document.createElement('button');
+          const isLocked = lockedStringIndex === idx;
+          const stringNumber = 6 - idx; // 6 (low) to 1 (high)
+
+          btn.type = 'button';
+          btn.className = isLocked
+            ? 'h-14 sm:h-16 rounded-2xl bg-emerald-500 text-zinc-950 font-extrabold flex flex-col items-center justify-center shadow-md shadow-emerald-500/25 border border-emerald-400 active:scale-95 transition'
+            : 'h-14 sm:h-16 rounded-2xl bg-zinc-950 hover:bg-zinc-800 text-zinc-200 font-bold flex flex-col items-center justify-center border border-zinc-800 active:scale-95 transition';
+
+          btn.innerHTML = `
+            <span class="text-[9px] font-semibold ${isLocked ? 'text-zinc-900/70' : 'text-zinc-500'}">${stringNumber}</span>
+            <span class="text-base sm:text-lg leading-tight">${s.label}</span>
+          `;
+
+          btn.addEventListener('click', () => {
+            if (lockedStringIndex === idx) {
+              // Tapping again plays the tone if enabled, or unlocks if muted
+              if (playToneOnTap) {
+                playReferenceTone(midiToFreq(s.midi));
+              } else {
+                lockedStringIndex = null;
+                renderStrings();
+              }
+            } else {
+              lockedStringIndex = idx;
+              const targetF = midiToFreq(s.midi);
+              els.targetDisplay.textContent = `${s.label}${s.octave} (${targetF.toFixed(1)})`;
+              if (!isListening) {
+                els.noteName.textContent = s.label;
+                els.noteOctave.textContent = s.octave;
+              }
+              if (playToneOnTap) {
+                playReferenceTone(targetF);
+              }
+              renderStrings();
+            }
+          });
+
+          els.stringsContainer.appendChild(btn);
+        });
+      }
+
+      // ==========================================
+      // EVENT LISTENERS
+      // ==========================================
+      els.micToggleBtn.addEventListener('click', () => {
+        if (isListening) {
+          stopMic();
+        } else {
+          startMic();
+        }
+      });
+
+      els.presetSelect.addEventListener('change', (e) => {
+        currentPresetKey = e.target.value;
+        lockedStringIndex = null;
+        renderStrings();
+      });
+
+      els.clearLockBtn.addEventListener('click', () => {
+        lockedStringIndex = null;
+        els.targetDisplay.textContent = 'Auto';
+        renderStrings();
+      });
+
+      els.toneModeBtn.addEventListener('click', () => {
+        playToneOnTap = !playToneOnTap;
+        if (playToneOnTap) {
+          els.toneModeBtn.textContent = '🔊 Tap = Tone';
+          els.toneModeBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition';
+        } else {
+          els.toneModeBtn.textContent = '🔇 Tone Muted';
+          els.toneModeBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider border border-zinc-700 bg-zinc-800 text-zinc-400 hover:bg-zinc-700 transition';
+        }
+      });
+
+      // A4 Calibration
+      function updateCalibration(newVal) {
+        a4Freq = Math.max(430, Math.min(450, newVal));
+        els.calValue.textContent = `${a4Freq}Hz`;
+        if (lockedStringIndex !== null && currentPresetKey !== 'chromatic') {
+          const s = PRESETS[currentPresetKey].strings[lockedStringIndex];
+          els.targetDisplay.textContent = `${s.label}${s.octave} (${midiToFreq(s.midi).toFixed(1)})`;
+        }
+      }
+
+      els.calMinus.addEventListener('click', () => updateCalibration(a4Freq - 1));
+      els.calPlus.addEventListener('click', () => updateCalibration(a4Freq + 1));
+      els.calReset.addEventListener('click', () => updateCalibration(440));
+      els.errorClose.addEventListener('click', hideError);
+
+      // Initialize UI
+      buildGaugeTicks();
+      renderStrings();
+    })();
+  </script>
+</body>
+</html>
